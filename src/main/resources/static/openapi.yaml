@@ -1,0 +1,201 @@
+openapi: 3.0.3
+info:
+  title: Review Service (L3 officer review)
+  version: 1.0.0
+  description: |
+    The only REST API of the sanctions-screening POC (React UI to the Review Service). Synthetic data only.
+
+    **How a decision works.** `POST .../decisions` answers `202` = saved and queued, NOT applied. The decision counts only when the orchestrator confirms it.
+    Follow it with `GET .../decisions/{id}` or the `/stream` events: PENDING_PUBLICATION -> PENDING_PROCESSING -> APPLIED | NOT_APPLIED (with reason) | NO_RESPONSE.
+
+    **Optimistic locking.** `GET /cases/{id}` returns an `ETag` = the payment version you are looking at. Send it back as `If-Match` when you decide.
+    On `412` reload the case and show what changed.
+
+    **Auth.** `Authorization: Bearer <JWT>` (HS256), `sub` = user id, `roles` claim = `L3_OFFICER` and/or `VIEWER`. Only `L3_OFFICER` may claim and decide.
+    The stream also accepts `?access_token=<JWT>` because a browser EventSource cannot set headers.
+    Errors use problem-details (`application/problem+json`).
+servers:
+  - url: http://localhost:8084
+paths:
+  /api/v1/review/cases:
+    get:
+      summary: The queue, HIGH priority first, then the earliest due time
+      security: [{bearer: []}]
+      parameters:
+        - {name: status, in: query, schema: {type: string, enum: [OPEN, CLAIMED, DECISION_PENDING, RFI_WAITING, CLOSED]}}
+        - {name: tier, in: query, schema: {type: string, enum: [L3, QA]}}
+        - {name: assignee, in: query, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string, maxLength: 100}, description: 'Search: case-insensitive contains on payment id, transaction reference, case id and the debtor / creditor name'}
+        - {name: page, in: query, schema: {type: integer, default: 0}}
+        - {name: size, in: query, schema: {type: integer, default: 20, maximum: 100}}
+      responses:
+        '200': {description: A page of cases, content: {application/json: {schema: {$ref: '#/components/schemas/CasePage'}}}}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+  /api/v1/review/cases/{caseId}:
+    get:
+      summary: The full case pack (payment summary, hits, floors, AI summary, cited clauses with text, draft RFI / notice, timeline)
+      description: Every view is audited (CASE_VIEWED). Values are masked upstream.
+      security: [{bearer: []}]
+      parameters: [{$ref: '#/components/parameters/caseId'}]
+      responses:
+        '200':
+          description: The case
+          headers: {ETag: {description: 'The payment version, for example "6". Send it back as If-Match.', schema: {type: string}}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/CaseDetail'}}}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/review/cases/{caseId}/claim:
+    post:
+      summary: Claim the case (L3_OFFICER). Claiming your own case again is fine.
+      security: [{bearer: []}]
+      parameters: [{$ref: '#/components/parameters/caseId'}]
+      responses:
+        '200': {description: The case, now CLAIMED by you, content: {application/json: {schema: {$ref: '#/components/schemas/CaseDetail'}}}}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {description: Claimed by someone else, or the case cannot be claimed in its status, content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}}
+  /api/v1/review/cases/{caseId}/release-claim:
+    post:
+      summary: Give the case back to the queue (L3_OFFICER who holds the claim)
+      security: [{bearer: []}]
+      parameters: [{$ref: '#/components/parameters/caseId'}]
+      responses:
+        '200': {description: The case, OPEN again, content: {application/json: {schema: {$ref: '#/components/schemas/CaseDetail'}}}}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+  /api/v1/review/cases/{caseId}/decisions:
+    post:
+      summary: Submit a decision (L3_OFFICER). 202 = saved and queued, not applied.
+      description: |
+        Order of checks: input (400), role (403), rate limit 10 per minute (429), case exists (404), idempotency replay (same body = same answer, other body = 409),
+        decision allowed for the case tier (400), case claimed by you (409), If-Match equals the payment version (412).
+        L3 cases take RELEASE, REJECT, BLOCK, REQUEST_INFO (needs rfi_text). QA cases take QA_CONFIRM, QA_ESCALATE and are recorded here only.
+      security: [{bearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/caseId'}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}, description: One UUID per submit attempt of the same decision. Retrying with it is safe.}
+        - {name: If-Match, in: header, required: true, schema: {type: string}, example: '"6"', description: The ETag of the case you looked at.}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DecisionRequest'}}}
+      responses:
+        '202': {description: Accepted, content: {application/json: {schema: {$ref: '#/components/schemas/DecisionAccepted'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '412': {description: The payment moved on. Reload the case., content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}}
+        '429': {$ref: '#/components/responses/Problem'}
+  /api/v1/review/cases/{caseId}/decisions/{decisionId}:
+    get:
+      summary: Progress of one decision
+      security: [{bearer: []}]
+      parameters:
+        - {$ref: '#/components/parameters/caseId'}
+        - {name: decisionId, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: The decision, content: {application/json: {schema: {$ref: '#/components/schemas/DecisionView'}}}}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/review/stream:
+    get:
+      summary: Server-Sent Events. Event names case.created, case.updated, decision.progress; data is JSON with ids and statuses only.
+      security: [{bearer: []}]
+      parameters:
+        - {name: access_token, in: query, required: false, schema: {type: string}, description: The JWT, for browsers (EventSource cannot set headers). Accepted on this path only.}
+      responses:
+        '200': {description: An event stream, content: {text/event-stream: {schema: {type: string}}}}
+        '401': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+  /api/v1/review/me:
+    get:
+      summary: Who am I (user id and roles), for showing the right buttons
+      security: [{bearer: []}]
+      responses:
+        '200': {description: The caller, content: {application/json: {schema: {$ref: '#/components/schemas/Me'}}}}
+        '401': {$ref: '#/components/responses/Problem'}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    caseId: {name: caseId, in: path, required: true, schema: {type: string}, example: case_01K7RQ8Y9D6F8H1K3M5N7Q9S2V}
+  responses:
+    Problem: {description: Problem details, content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}}
+  schemas:
+    Problem:
+      type: object
+      properties: {type: {type: string}, title: {type: string}, status: {type: integer}, detail: {type: string}}
+    Me:
+      type: object
+      properties: {user_id: {type: string}, roles: {type: array, items: {type: string}}}
+    DecisionRequest:
+      type: object
+      required: [decision, reason]
+      properties:
+        decision: {type: string, enum: [RELEASE, REJECT, BLOCK, REQUEST_INFO, QA_CONFIRM, QA_ESCALATE]}
+        reason: {type: string, minLength: 10}
+        rfi_text: {type: string, description: Required for REQUEST_INFO}
+    DecisionAccepted:
+      type: object
+      properties:
+        decision_id: {type: string}
+        case_id: {type: string}
+        status: {type: string, enum: [PENDING_PUBLICATION]}
+    DecisionView:
+      type: object
+      properties:
+        decision_id: {type: string}
+        case_id: {type: string}
+        decision: {type: string}
+        status: {type: string, enum: [PENDING_PUBLICATION, PENDING_PROCESSING, APPLIED, NOT_APPLIED, NO_RESPONSE]}
+        not_applied_reason: {type: string, nullable: true, description: 'STALE_VERSION, WRONG_STATE, ROLE_NOT_ALLOWED, DUPLICATE, UNKNOWN_CASE, INVALID_DECISION'}
+        payment_state: {type: string, nullable: true}
+        payment_version_after: {type: integer, nullable: true}
+        reviewer_user_id: {type: string}
+        created_at: {type: string, format: date-time}
+        published_at: {type: string, format: date-time, nullable: true}
+        updated_at: {type: string, format: date-time}
+    CaseSummary:
+      type: object
+      properties:
+        case_id: {type: string}
+        payment_id: {type: string}
+        request_id: {type: string}
+        txn_ref: {type: string}
+        format: {type: string}
+        amount: {type: object}
+        parties: {type: object}
+        tier: {type: string, enum: [L3, QA]}
+        priority: {type: string, enum: [HIGH, NORMAL]}
+        overdue: {type: boolean}
+        status: {type: string, enum: [OPEN, CLAIMED, DECISION_PENDING, RFI_WAITING, CLOSED]}
+        claimed_by: {type: string, nullable: true}
+        floors: {type: array, items: {type: string}}
+        alert_score: {type: number, nullable: true}
+        due_at: {type: string, format: date-time}
+        rfi_reply: {type: boolean}
+        payment_version: {type: integer}
+        created_at: {type: string, format: date-time}
+    CasePage:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/CaseSummary'}}
+        page: {type: integer}
+        size: {type: integer}
+        total: {type: integer}
+    CaseDetail:
+      allOf:
+        - $ref: '#/components/schemas/CaseSummary'
+        - type: object
+          properties:
+            claimed_at: {type: string, format: date-time, nullable: true}
+            screening_outcome: {type: string, nullable: true}
+            reasons: {type: array, items: {type: object}}
+            case_pack: {type: object, nullable: true, description: 'summary, recommendation, cited_clauses[{clause_id, text}], draft_rfi, draft_notice'}
+            hits: {type: array, items: {type: object}}
+            ai_summary_ref: {type: string, nullable: true}
+            timeline: {type: array, items: {type: object, properties: {at: {type: string}, action: {type: string}, by: {type: string}, detail: {type: string}}}}
+            updated_at: {type: string, format: date-time}

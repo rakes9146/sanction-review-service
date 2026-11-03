@@ -1,0 +1,6 @@
+[
+  { "_id": "alice", "display_name": "Alice Fernandes (L3 officer)", "roles": ["L3_OFFICER"], "synthetic": true },
+  { "_id": "bob", "display_name": "Bob Menon (L3 officer)", "roles": ["L3_OFFICER"], "synthetic": true },
+  { "_id": "viewer1", "display_name": "Vera Iyer (read-only)", "roles": ["VIEWER"], "synthetic": true },
+  { "_id": "analyst1", "display_name": "Anil Rao (analyst, no decision rights)", "roles": ["L2_ANALYST"], "synthetic": true }
+]

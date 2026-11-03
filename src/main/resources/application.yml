@@ -1,0 +1,43 @@
+server:
+  port: ${SERVER_PORT:8084}
+
+spring:
+  application:
+    name: sanction-review-service
+  mongodb:
+    uri: ${MONGO_URI:mongodb://localhost:27017/review_db?replicaSet=rs0&directConnection=true}
+  data:
+    mongodb:
+      auto-index-creation: true
+
+review:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+  retry:
+    attempts: 3            # total send attempts, fixed backoff, same event_id each time
+    backoff-ms: 500
+  consumer-concurrency: ${CONSUMER_CONCURRENCY:3}
+  outbox-poll-ms: ${OUTBOX_POLL_MS:100}
+  auto-claim: ${REVIEW_AUTO_CLAIM:false}                     # REVIEW-2: false = claim before deciding
+  default-due-hours: ${REVIEW_DEFAULT_DUE_HOURS:24}          # REVIEW-4
+  status-timeout-seconds: ${REVIEW_STATUS_TIMEOUT_S:60}
+  high-priority-floors: ${REVIEW_HIGH_PRIORITY_FLOORS:G-01,G-02,G-05}
+  decisions-per-minute: ${REVIEW_DECISIONS_PER_MINUTE:10}
+  cors-allowed-origin: ${REVIEW_CORS_ORIGIN:http://localhost:5173}
+  jwt-hs256-secret: ${REVIEW_JWT_HS256_SECRET:change-me-local-only-change-me-local-only}
+  dev-auth-enabled: ${REVIEW_DEV_AUTH:false}                 # true only in the dev profile / on a developer machine
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      console: ecs

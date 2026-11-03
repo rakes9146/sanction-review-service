@@ -1,0 +1,3 @@
+# Developer machine: tokens for the seeded reviewers (POST /dev/token). Start with SPRING_PROFILES_ACTIVE=dev.
+review:
+  dev-auth-enabled: true
