@@ -142,6 +142,9 @@ public class Bus implements AutoCloseable {
         ObjectNode p = MAPPER.createObjectNode();
         p.put("case_id", caseId);
         p.put("tier", tier);
+        if ("QA".equals(tier)) {
+            p.put("ai_level", "L2");                      // a QA case is a payment the AI released; this one was cleared at level L2
+        }
         p.put("priority", "NORMAL");
         p.put("payment_version", paymentVersion);
         p.put("source_system", "MOCK");

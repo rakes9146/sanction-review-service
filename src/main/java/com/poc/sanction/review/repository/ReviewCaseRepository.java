@@ -59,7 +59,8 @@ public class ReviewCaseRepository {
                 Criteria.where("parties.creditor").regex(pattern, "i"));
     }
 
-    private static Criteria filter(String status, String tier, String assignee, String q) {
+    /** qaOutcome: CONFIRMED or ESCALATED, or PENDING for a QA case nobody has validated yet. */
+    private static Criteria filter(String status, String tier, String assignee, String q, String aiLevel, String qaOutcome) {
         Criteria c = new Criteria();
         List<Criteria> parts = new java.util.ArrayList<>();
         if (status != null && !status.isBlank()) {
@@ -74,18 +75,34 @@ public class ReviewCaseRepository {
         if (q != null && !q.isBlank()) {
             parts.add(search(q));
         }
+        if (aiLevel != null && !aiLevel.isBlank()) {
+            parts.add(Criteria.where("ai_level").is(aiLevel));
+        }
+        if (qaOutcome != null && !qaOutcome.isBlank()) {
+            parts.add("PENDING".equals(qaOutcome) ? Criteria.where("tier").is("QA").and("qa_outcome").isNull()
+                    : Criteria.where("qa_outcome").is(qaOutcome));
+        }
         return parts.isEmpty() ? c : c.andOperator(parts);
     }
 
     /** HIGH priority first, then the earliest due time. */
-    public Flux<ReviewCase> list(String status, String tier, String assignee, String search, int page, int size) {
-        Query q = new Query(filter(status, tier, assignee, search)).with(Sort.by("priority_rank", "due_at", "_id"))
+    public Flux<ReviewCase> list(String status, String tier, String assignee, String search, String aiLevel, String qaOutcome, int page,
+                                 int size) {
+        Query q = new Query(filter(status, tier, assignee, search, aiLevel, qaOutcome)).with(Sort.by("priority_rank", "due_at", "_id"))
                 .with(PageRequest.of(page, size, Sort.by("priority_rank", "due_at", "_id")));
         return mongo.find(q, ReviewCase.class);
     }
 
-    public Mono<Long> count(String status, String tier, String assignee, String search) {
-        return mongo.count(new Query(filter(status, tier, assignee, search)), ReviewCase.class);
+    public Mono<Long> count(String status, String tier, String assignee, String search, String aiLevel, String qaOutcome) {
+        return mongo.count(new Query(filter(status, tier, assignee, search, aiLevel, qaOutcome)), ReviewCase.class);
+    }
+
+    /** QA cases (payments the AI released) grouped by AI level and validation outcome: [{_id: {ai_level, qa_outcome}, n}]. */
+    public Flux<org.bson.Document> aiClearedCounts() {
+        var agg = org.springframework.data.mongodb.core.aggregation.Aggregation.newAggregation(
+                org.springframework.data.mongodb.core.aggregation.Aggregation.match(Criteria.where("tier").is("QA")),
+                org.springframework.data.mongodb.core.aggregation.Aggregation.group("ai_level", "qa_outcome").count().as("n"));
+        return mongo.aggregate(agg, "review_cases", org.bson.Document.class);
     }
 
     // ---------------------------------------------------------------- guarded changes

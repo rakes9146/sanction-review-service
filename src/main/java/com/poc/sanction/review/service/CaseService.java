@@ -12,6 +12,7 @@ import com.poc.sanction.review.repository.ReviewCaseRepository;
 import com.poc.sanction.review.repository.ReviewDecisionRepository;
 import com.poc.sanction.review.web.ApiException;
 import com.poc.sanction.review.web.dto.CaseDetail;
+import com.poc.sanction.review.web.dto.AiClearedSummary;
 import com.poc.sanction.review.web.dto.CaseSummary;
 import com.poc.sanction.review.web.dto.PageResponse;
 import java.time.Clock;
@@ -97,7 +98,8 @@ public class CaseService {
                 p.path("alert_score").isNumber() ? p.path("alert_score").asDouble() : null, p.path("screening_outcome").asString(null),
                 map(p.path("case_pack")), list(p.path("hits")), p.path("ai_summary_ref").asString(null), CaseStatus.OPEN, null, null,
                 p.path("payment_version").asLong(0), due, false, 0, new ArrayList<>(List.of(entry("CASE_CREATED", "system",
-                        "tier " + p.path("tier").asString("L3")))), env.eventId(), env.traceparent(), now, now);
+                        "tier " + p.path("tier").asString("L3")))), env.eventId(), env.traceparent(), now, now,
+                p.path("ai_level").asString(null), null, null, null);
         return cases.insert(created)
                 .flatMap(c -> audit.record(ctx(c, env.eventId()), "CASE_CREATED", "CASE", "SUCCESS", c.tier() + " case created",
                                 Map.of("case_id", caseId, "tier", c.tier(), "priority", c.priority(), "floors", c.floors()))
@@ -197,17 +199,25 @@ public class CaseService {
                 .then(Mono.<T>error(ApiException.forbidden("role not allowed to " + what)));
     }
 
-    public Mono<PageResponse<CaseSummary>> list(UserContext user, String status, String tier, String assignee, String search, int page,
-                                                int size) {
+    public Mono<PageResponse<CaseSummary>> list(UserContext user, String status, String tier, String assignee, String search, String aiLevel,
+                                                String qaOutcome, int page, int size) {
         if (!user.canView()) {
             return denied(user, "view the queue");
         }
         int safeSize = Math.min(Math.max(size, 1), 100);
         int safePage = Math.max(page, 0);
         Instant now = clock.instant();
-        return Mono.zip(cases.list(status, tier, assignee, search, safePage, safeSize).map(c -> CaseSummary.of(c, now)).collectList(),
-                        cases.count(status, tier, assignee, search))
+        return Mono.zip(cases.list(status, tier, assignee, search, aiLevel, qaOutcome, safePage, safeSize).map(c -> CaseSummary.of(c, now)).collectList(),
+                        cases.count(status, tier, assignee, search, aiLevel, qaOutcome))
                 .map(t -> new PageResponse<>(t.getT1(), safePage, safeSize, t.getT2()));
+    }
+
+    /** How many payments the AI released are waiting for a human check, and how the checks came out (monitoring view for the UI). */
+    public Mono<AiClearedSummary> aiClearedSummary(UserContext user) {
+        if (!user.canView()) {
+            return denied(user, "view the AI-cleared summary");
+        }
+        return cases.aiClearedCounts().collectList().map(AiClearedSummary::of);
     }
 
     /** The full case pack. Every view by an officer is audited (CASE_VIEWED). */

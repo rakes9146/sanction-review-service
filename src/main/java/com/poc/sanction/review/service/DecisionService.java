@@ -196,6 +196,8 @@ public class DecisionService {
                 .then(cases.startDecision(c, user.userId(), caseService.entry("DECISION_SUBMITTED", user.userId(), body.decision())))
                 .switchIfEmpty(Mono.error(ApiException.conflict("the case changed while you were deciding; reload it")))
                 .then(cases.update(c.caseId(), new Update().set("status", CaseStatus.CLOSED.name())
+                        .set("qa_outcome", "QA_CONFIRM".equals(body.decision()) ? "CONFIRMED" : "ESCALATED")
+                        .set("validated_by", user.userId()).set("validated_at", now)
                         .push("timeline", caseService.entry("QA_RECORDED", user.userId(), body.decision()))))
                 .then(audit.record(CaseService.ctx(c, null), "DECISION_SUBMITTED", "REVIEW", "SUCCESS", "USER", user.userId(),
                         body.decision() + " recorded (QA, no payment effect)", Map.of("case_id", c.caseId(), "decision_id", decisionId,

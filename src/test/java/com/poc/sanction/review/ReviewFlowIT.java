@@ -611,6 +611,71 @@ class ReviewFlowIT {
         assertThat(bus.all("review.decision.command.v1", c.paymentId())).isEmpty();
     }
 
+    @Test
+    void aiClearedCasesCarryTheAiLevelCanBeFilteredAndAreCountedUntilTheyAreValidated() throws Exception {
+        var before = summary();
+        Fx c = newCase("QA", List.of(), 5, null);
+        assertThat(caseOf(c.caseId()).aiLevel()).isEqualTo("L2");
+        assertThat(caseOf(c.caseId()).qaOutcome()).isNull();
+
+        // listed as pending, with its AI level; not listed under the other level or outcome
+        assertThat(caseIds("tier=QA&ai_level=L2&qa_outcome=PENDING")).contains(c.caseId());
+        assertThat(caseIds("tier=QA&ai_level=L1")).doesNotContain(c.caseId());
+        assertThat(caseIds("qa_outcome=CONFIRMED")).doesNotContain(c.caseId());
+        var pending = summary();
+        assertThat(pending.path("total").path("all").asLong()).isEqualTo(before.path("total").path("all").asLong() + 1);
+        assertThat(pending.path("total").path("pending").asLong()).isEqualTo(before.path("total").path("pending").asLong() + 1);
+        assertThat(pending.path("by_level").path("L2").path("pending").asLong())
+                .isEqualTo(before.path("by_level").path("L2").path("pending").asLong() + 1);
+
+        // validated: the outcome, who and when are recorded; the counts move from pending to confirmed
+        post(BASE + "/cases/" + c.caseId() + "/claim", ALICE).expectStatus().isOk();
+        decide(ALICE, c.caseId(), UUID.randomUUID().toString(), "\"5\"", "{\"decision\":\"QA_CONFIRM\",\"reason\":\"the AI clear was correct\"}")
+                .expectStatus().isAccepted();
+        awaitCase(c.caseId(), CaseStatus.CLOSED);
+        ReviewCase done = caseOf(c.caseId());
+        assertThat(done.qaOutcome()).isEqualTo("CONFIRMED");
+        assertThat(done.validatedBy()).isNotBlank();
+        assertThat(done.validatedAt()).isNotNull();
+        assertThat(caseIds("qa_outcome=CONFIRMED")).contains(c.caseId());
+        assertThat(caseIds("tier=QA&qa_outcome=PENDING")).doesNotContain(c.caseId());
+        var after = summary();
+        assertThat(after.path("total").path("all").asLong()).isEqualTo(pending.path("total").path("all").asLong());
+        assertThat(after.path("total").path("pending").asLong()).isEqualTo(before.path("total").path("pending").asLong());
+        assertThat(after.path("total").path("confirmed").asLong()).isEqualTo(before.path("total").path("confirmed").asLong() + 1);
+    }
+
+    @Test
+    void aQaEscalationIsRecordedAsEscalatedAndNeverSentToTheOrchestrator() throws Exception {
+        Fx c = newCase("QA", List.of(), 5, null);
+        post(BASE + "/cases/" + c.caseId() + "/claim", ALICE).expectStatus().isOk();
+        decide(ALICE, c.caseId(), UUID.randomUUID().toString(), "\"5\"", "{\"decision\":\"QA_ESCALATE\",\"reason\":\"the AI missed the routing bank\"}")
+                .expectStatus().isAccepted();
+        awaitCase(c.caseId(), CaseStatus.CLOSED);
+        assertThat(caseOf(c.caseId()).qaOutcome()).isEqualTo("ESCALATED");
+        assertThat(caseIds("qa_outcome=ESCALATED")).contains(c.caseId());
+        Thread.sleep(1000);
+        assertThat(bus.all("review.decision.command.v1", c.paymentId())).isEmpty();
+    }
+
+    @Test
+    void theAiClearedSummaryNeedsAViewerRole() {
+        web.get().uri(BASE + "/ai-cleared/summary").exchange().expectStatus().isUnauthorized();
+        get(BASE + "/ai-cleared/summary", VIEWER).exchange().expectStatus().isOk();
+    }
+
+    private tools.jackson.databind.JsonNode summary() {
+        byte[] body = get(BASE + "/ai-cleared/summary", VIEWER).exchange().expectStatus().isOk().expectBody().returnResult().getResponseBody();
+        return Bus.MAPPER.readTree(body);
+    }
+
+    private List<String> caseIds(String query) {
+        byte[] body = get(BASE + "/cases?size=100&" + query, VIEWER).exchange().expectStatus().isOk().expectBody().returnResult().getResponseBody();
+        List<String> ids = new java.util.ArrayList<>();
+        Bus.MAPPER.readTree(body).path("items").forEach(i -> ids.add(i.path("case_id").asString()));
+        return ids;
+    }
+
     // ---------------------------------------------------------------- stream (SSE)
 
     @Test

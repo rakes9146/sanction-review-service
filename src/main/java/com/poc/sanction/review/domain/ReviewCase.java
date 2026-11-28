@@ -12,6 +12,8 @@ import org.springframework.data.mongodb.core.mapping.Field;
 /**
  * One review case; the Mongo id is the case id. {@code version} is the row version used for safe updates; {@code paymentVersion} is the
  * last known payment version, which the UI sends back as If-Match and which the orchestrator checks again.
+ * A QA case is a payment the AI already released: {@code aiLevel} is the AI level that cleared it (L1 or L2) and {@code qaOutcome} stays
+ * null (pending) until an officer validates it (CONFIRMED or ESCALATED, with {@code validatedBy} / {@code validatedAt}).
  */
 @Document("review_cases")
 @CompoundIndexes({
@@ -47,5 +49,9 @@ public record ReviewCase(
         @Field("source_event_id") String sourceEventId,
         @Field("traceparent") String traceparent,
         @Field("created_at") Instant createdAt,
-        @Field("updated_at") Instant updatedAt) {
+        @Field("updated_at") Instant updatedAt,
+        @Field("ai_level") String aiLevel,
+        @Field("qa_outcome") String qaOutcome,
+        @Field("validated_by") String validatedBy,
+        @Field("validated_at") Instant validatedAt) {
 }
