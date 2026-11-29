@@ -26,21 +26,23 @@ paths:
         - {name: tier, in: query, schema: {type: string, enum: [L3, QA]}}
         - {name: assignee, in: query, schema: {type: string}}
         - {name: q, in: query, schema: {type: string, maxLength: 100}, description: 'Search: case-insensitive contains on payment id, transaction reference, case id and the debtor / creditor name'}
-        - {name: ai_level, in: query, schema: {type: string, enum: [L1, L2]}, description: 'QA cases only: the AI level that released the payment (L1 = on the score alone, L2 = after the L2 pass)'}
-        - {name: qa_outcome, in: query, schema: {type: string, enum: [PENDING, CONFIRMED, ESCALATED]}, description: 'QA cases only: PENDING = the AI clear has not been validated yet'}
         - {name: page, in: query, schema: {type: integer, default: 0}}
         - {name: size, in: query, schema: {type: integer, default: 20, maximum: 100}}
       responses:
         '200': {description: A page of cases, content: {application/json: {schema: {$ref: '#/components/schemas/CasePage'}}}}
         '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
-  /api/v1/review/ai-cleared/summary:
+  /api/v1/review/payments:
     get:
-      summary: Payments released by the AI (QA cases), counted by AI level and validation outcome
-      description: 'pending = waiting for a human to validate the AI clear, confirmed = the AI clear was right, escalated = the officer says the AI was wrong. The payments are already released; this is a record and a feedback signal, not a hold.'
+      summary: All payments and where each one stands, with the number in every category
       security: [{bearer: []}]
+      parameters:
+        - {name: category, in: query, schema: {type: string, enum: [AUTO_RELEASED, AI_RELEASED, PENDING_L3, L3_RELEASED, REJECTED_OR_BLOCKED, IN_PROGRESS]}, description: 'Empty = all payments'}
+        - {name: q, in: query, schema: {type: string, maxLength: 100}, description: 'Search: payment id, transaction reference, debtor or creditor name'}
+        - {name: page, in: query, schema: {type: integer, default: 0}}
+        - {name: size, in: query, schema: {type: integer, default: 20, maximum: 100}}
       responses:
-        '200': {description: The counts, content: {application/json: {schema: {$ref: '#/components/schemas/AiClearedSummary'}}}}
+        '200': {description: 'A page: items (payment_id, txn_ref, format, amount, parties, state, category, ai_level, reason_code, updated_at, case_id, qa_outcome), page, size, total, counts per category and ALL'}
         '401': {$ref: '#/components/responses/Problem'}
         '403': {$ref: '#/components/responses/Problem'}
   /api/v1/review/cases/{caseId}:
@@ -192,18 +194,6 @@ components:
         created_at: {type: string, format: date-time}
         ai_level: {type: string, enum: [L1, L2], nullable: true, description: 'QA cases: the AI level that released the payment'}
         qa_outcome: {type: string, enum: [CONFIRMED, ESCALATED], nullable: true, description: 'QA cases: null until an officer validates the AI clear'}
-    AiClearedCounts:
-      type: object
-      properties:
-        all: {type: integer}
-        pending: {type: integer}
-        confirmed: {type: integer}
-        escalated: {type: integer}
-    AiClearedSummary:
-      type: object
-      properties:
-        total: {$ref: '#/components/schemas/AiClearedCounts'}
-        by_level: {type: object, additionalProperties: {$ref: '#/components/schemas/AiClearedCounts'}, description: 'keys L1 and L2 (UNKNOWN for a case without a level)'}
     CasePage:
       type: object
       properties:

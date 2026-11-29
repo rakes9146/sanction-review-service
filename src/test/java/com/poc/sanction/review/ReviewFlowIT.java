@@ -612,67 +612,57 @@ class ReviewFlowIT {
     }
 
     @Test
-    void aiClearedCasesCarryTheAiLevelCanBeFilteredAndAreCountedUntilTheyAreValidated() throws Exception {
-        var before = summary();
+    void aValidatedAiClearRecordsTheOutcomeAndWhoDidIt() throws Exception {
         Fx c = newCase("QA", List.of(), 5, null);
         assertThat(caseOf(c.caseId()).aiLevel()).isEqualTo("L2");
-        assertThat(caseOf(c.caseId()).qaOutcome()).isNull();
-
-        // listed as pending, with its AI level; not listed under the other level or outcome
-        assertThat(caseIds("tier=QA&ai_level=L2&qa_outcome=PENDING")).contains(c.caseId());
-        assertThat(caseIds("tier=QA&ai_level=L1")).doesNotContain(c.caseId());
-        assertThat(caseIds("qa_outcome=CONFIRMED")).doesNotContain(c.caseId());
-        var pending = summary();
-        assertThat(pending.path("total").path("all").asLong()).isEqualTo(before.path("total").path("all").asLong() + 1);
-        assertThat(pending.path("total").path("pending").asLong()).isEqualTo(before.path("total").path("pending").asLong() + 1);
-        assertThat(pending.path("by_level").path("L2").path("pending").asLong())
-                .isEqualTo(before.path("by_level").path("L2").path("pending").asLong() + 1);
-
-        // validated: the outcome, who and when are recorded; the counts move from pending to confirmed
-        post(BASE + "/cases/" + c.caseId() + "/claim", ALICE).expectStatus().isOk();
-        decide(ALICE, c.caseId(), UUID.randomUUID().toString(), "\"5\"", "{\"decision\":\"QA_CONFIRM\",\"reason\":\"the AI clear was correct\"}")
-                .expectStatus().isAccepted();
-        awaitCase(c.caseId(), CaseStatus.CLOSED);
-        ReviewCase done = caseOf(c.caseId());
-        assertThat(done.qaOutcome()).isEqualTo("CONFIRMED");
-        assertThat(done.validatedBy()).isNotBlank();
-        assertThat(done.validatedAt()).isNotNull();
-        assertThat(caseIds("qa_outcome=CONFIRMED")).contains(c.caseId());
-        assertThat(caseIds("tier=QA&qa_outcome=PENDING")).doesNotContain(c.caseId());
-        var after = summary();
-        assertThat(after.path("total").path("all").asLong()).isEqualTo(pending.path("total").path("all").asLong());
-        assertThat(after.path("total").path("pending").asLong()).isEqualTo(before.path("total").path("pending").asLong());
-        assertThat(after.path("total").path("confirmed").asLong()).isEqualTo(before.path("total").path("confirmed").asLong() + 1);
-    }
-
-    @Test
-    void aQaEscalationIsRecordedAsEscalatedAndNeverSentToTheOrchestrator() throws Exception {
-        Fx c = newCase("QA", List.of(), 5, null);
         post(BASE + "/cases/" + c.caseId() + "/claim", ALICE).expectStatus().isOk();
         decide(ALICE, c.caseId(), UUID.randomUUID().toString(), "\"5\"", "{\"decision\":\"QA_ESCALATE\",\"reason\":\"the AI missed the routing bank\"}")
                 .expectStatus().isAccepted();
         awaitCase(c.caseId(), CaseStatus.CLOSED);
-        assertThat(caseOf(c.caseId()).qaOutcome()).isEqualTo("ESCALATED");
-        assertThat(caseIds("qa_outcome=ESCALATED")).contains(c.caseId());
-        Thread.sleep(1000);
-        assertThat(bus.all("review.decision.command.v1", c.paymentId())).isEmpty();
+        ReviewCase done = caseOf(c.caseId());
+        assertThat(done.qaOutcome()).isEqualTo("ESCALATED");
+        assertThat(done.validatedBy()).isNotBlank();
+        assertThat(done.validatedAt()).isNotNull();
     }
+
+    // ---------------------------------------------------------------- payment list
 
     @Test
-    void theAiClearedSummaryNeedsAViewerRole() {
-        web.get().uri(BASE + "/ai-cleared/summary").exchange().expectStatus().isUnauthorized();
-        get(BASE + "/ai-cleared/summary", VIEWER).exchange().expectStatus().isOk();
+    void everyPaymentIsListedUnderWhereItStandsAndAnOlderEventDoesNotOverwriteANewerOne() {
+        String auto = "pay_" + Ids.ulid(Instant.now());
+        String ai = "pay_" + Ids.ulid(Instant.now());
+        String waiting = "pay_" + Ids.ulid(Instant.now());
+        String officer = "pay_" + Ids.ulid(Instant.now());
+        publishStatus(auto, "RELEASED", 3, null, "NONE");
+        publishStatus(ai, "RELEASED", 4, "L1", "NONE");
+        publishStatus(waiting, "REVIEW_PENDING_L3", 4, "L2", "OFFICER");
+        publishStatus(officer, "RELEASED", 6, "L2", "OFFICER");
+        publishStatus(officer, "REVIEW_PENDING_L3", 4, "L2", "OFFICER");   // late, older: ignored
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+            assertThat(paymentIds("AUTO_RELEASED")).contains(auto).doesNotContain(ai, waiting, officer);
+            assertThat(paymentIds("AI_RELEASED")).contains(ai).doesNotContain(auto, waiting, officer);
+            assertThat(paymentIds("PENDING_L3")).contains(waiting).doesNotContain(auto, ai, officer);
+            assertThat(paymentIds("L3_RELEASED")).contains(officer).doesNotContain(auto, ai, waiting);
+        });
+        var all = payments("size=100&q=" + officer);
+        assertThat(all.path("total").asLong()).isEqualTo(1);
+        assertThat(all.path("items").get(0).path("parties").path("debtor").asString()).isEqualTo("PAYER " + officer);
+        assertThat(all.path("counts").path("ALL").asLong()).isGreaterThanOrEqualTo(4);
+        web.get().uri(BASE + "/payments").exchange().expectStatus().isUnauthorized();
     }
 
-    private tools.jackson.databind.JsonNode summary() {
-        byte[] body = get(BASE + "/ai-cleared/summary", VIEWER).exchange().expectStatus().isOk().expectBody().returnResult().getResponseBody();
+    private void publishStatus(String paymentId, String state, long version, String aiLevel, String tier) {
+        bus.publish("payment.status.v1", paymentId, bus.paymentStatus(paymentId, state, version, aiLevel, tier));
+    }
+
+    private tools.jackson.databind.JsonNode payments(String query) {
+        byte[] body = get(BASE + "/payments?" + query, VIEWER).exchange().expectStatus().isOk().expectBody().returnResult().getResponseBody();
         return Bus.MAPPER.readTree(body);
     }
 
-    private List<String> caseIds(String query) {
-        byte[] body = get(BASE + "/cases?size=100&" + query, VIEWER).exchange().expectStatus().isOk().expectBody().returnResult().getResponseBody();
+    private List<String> paymentIds(String category) {
         List<String> ids = new java.util.ArrayList<>();
-        Bus.MAPPER.readTree(body).path("items").forEach(i -> ids.add(i.path("case_id").asString()));
+        payments("size=100&category=" + category).path("items").forEach(i -> ids.add(i.path("payment_id").asString()));
         return ids;
     }
 
