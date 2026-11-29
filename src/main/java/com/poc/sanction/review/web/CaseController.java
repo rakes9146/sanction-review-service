@@ -1,6 +1,7 @@
 package com.poc.sanction.review.web;
 
 import com.poc.sanction.review.service.CaseService;
+import com.poc.sanction.review.web.dto.AiClearedSummary;
 import com.poc.sanction.review.web.dto.CaseDetail;
 import com.poc.sanction.review.web.dto.CaseSummary;
 import com.poc.sanction.review.web.dto.MeResponse;
@@ -36,8 +37,16 @@ public class CaseController {
     public Mono<PageResponse<CaseSummary>> list(@AuthenticationPrincipal Jwt jwt, @RequestParam(required = false) String status,
                                                 @RequestParam(required = false) String tier, @RequestParam(required = false) String assignee,
                                                 @RequestParam(required = false) String q,
+                                                @RequestParam(name = "ai_level", required = false) String aiLevel,
+                                                @RequestParam(name = "qa_outcome", required = false) String qaOutcome,
                                                 @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
-        return cases.list(Users.from(jwt), status, tier, assignee, q, page, size);
+        return cases.list(Users.from(jwt), status, tier, assignee, q, aiLevel, qaOutcome, page, size);
+    }
+
+    /** Payments released by the AI (QA cases): how many, by AI level, and how many still wait for a human to validate them. */
+    @GetMapping("/ai-cleared/summary")
+    public Mono<AiClearedSummary> aiClearedSummary(@AuthenticationPrincipal Jwt jwt) {
+        return cases.aiClearedSummary(Users.from(jwt));
     }
 
     /** The full case pack. The ETag header is the payment version: send it back as If-Match when you decide. */

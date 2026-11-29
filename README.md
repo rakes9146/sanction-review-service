@@ -19,7 +19,8 @@ no answer in 60 s -> decision NO_RESPONSE (case stays locked; a late answer stil
 
 * Topics in: `review.requested.v1`, `review.status.v1`, `payment.status.v1`. Out: `review.decision.command.v1`, `audit.events.v1`, `review.dlq.v1`. Key = `payment_id`.
 * Every state change writes an audit event (`CASE_CREATED`, `CASE_VIEWED`, `CASE_CLAIMED`, `DECISION_SUBMITTED`, `DECISION_PUBLISHED`, `DECISION_APPLIED`, `AUTH_DENIED` ...).
-* QA cases (`tier = QA`) take `QA_CONFIRM` / `QA_ESCALATE`; they are recorded here and **never** sent to the orchestrator (open decision REVIEW-3).
+* QA cases (`tier = QA`) are payments the AI already released. Each carries `ai_level` (L1 = cleared on the score alone, L2 = after the L2 pass). An officer validates it with `QA_CONFIRM` (stored as `qa_outcome` CONFIRMED) or `QA_ESCALATE` (ESCALATED), with who and when; the decision is recorded here and **never** sent to the orchestrator (open decision REVIEW-3).
+* Monitoring: `GET /cases?tier=QA&ai_level=L2&qa_outcome=PENDING` lists the AI clears waiting for a human; `GET /ai-cleared/summary` counts them by AI level and outcome.
 
 ## Run
 

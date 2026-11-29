@@ -15,13 +15,14 @@ public record CaseDetail(String caseId, String paymentId, String requestId, Stri
                          Instant claimedAt, List<String> floors, Double alertScore, String screeningOutcome,
                          List<Map<String, Object>> reasons, Map<String, Object> casePack, List<Map<String, Object>> hits,
                          String aiSummaryRef, Instant dueAt, boolean rfiReply, long paymentVersion, List<Map<String, Object>> timeline,
-                         Instant createdAt, Instant updatedAt) {
+                         Instant createdAt, Instant updatedAt, String aiLevel, String qaOutcome, String validatedBy,
+                         Instant validatedAt) {
 
     public static CaseDetail of(ReviewCase c, Instant now) {
         boolean overdue = c.status() != CaseStatus.CLOSED && c.dueAt() != null && c.dueAt().isBefore(now);
         return new CaseDetail(c.caseId(), c.paymentId(), c.requestId(), c.txnRef(), c.format(), c.amount(), c.parties(), c.tier(), c.priority(),
                 overdue, c.status().name(), c.claimedBy(), c.claimedAt(), c.floors(), c.alertScore(), c.screeningOutcome(), c.reasons(),
                 c.casePack(), c.hits(), c.aiSummaryRef(), c.dueAt(), c.rfiReply(), c.paymentVersion(), c.timeline(), c.createdAt(),
-                c.updatedAt());
+                c.updatedAt(), c.aiLevel(), c.qaOutcome(), c.validatedBy(), c.validatedAt());
     }
 }
