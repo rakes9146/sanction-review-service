@@ -196,6 +196,20 @@ public class Bus implements AutoCloseable {
         return envelope("PaymentStatusChanged", "sanction-orchestrator@1.0.0", paymentId, requestId, null, p);
     }
 
+    /** payment.status.v1 with everything the payment list shows. */
+    public ObjectNode paymentStatus(String paymentId, String state, long version, String aiLevel, String reviewTier) {
+        ObjectNode p = MAPPER.createObjectNode();
+        p.put("txn_ref", "TX" + paymentId.substring(paymentId.length() - 12));
+        p.put("state", state);
+        p.put("ai_level", aiLevel);
+        p.put("review_tier", reviewTier);
+        p.put("payment_version", version);
+        p.put("format", "NEFT");
+        p.putObject("amount").put("value", "100.00").put("currency", "INR");
+        p.putObject("parties").put("debtor", "PAYER " + paymentId).put("creditor", "PAYEE");
+        return envelope("PaymentStatusChanged", "sanction-orchestrator@1.0.0", paymentId, "req_" + paymentId, null, p);
+    }
+
     @Override
     public void close() {
         running.set(false);

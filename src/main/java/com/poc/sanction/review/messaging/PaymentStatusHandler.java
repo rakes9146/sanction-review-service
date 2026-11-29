@@ -1,6 +1,7 @@
 package com.poc.sanction.review.messaging;
 
 import com.poc.sanction.review.service.CaseService;
+import com.poc.sanction.review.service.PaymentService;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
@@ -12,9 +13,12 @@ public class PaymentStatusHandler implements EventHandler {
     private final IdempotentRunner idempotent;
     private final CaseService cases;
 
-    public PaymentStatusHandler(IdempotentRunner idempotent, CaseService cases) {
+    private final PaymentService payments;
+
+    public PaymentStatusHandler(IdempotentRunner idempotent, CaseService cases, PaymentService payments) {
         this.idempotent = idempotent;
         this.cases = cases;
+        this.payments = payments;
     }
 
     @Override
@@ -23,6 +27,6 @@ public class PaymentStatusHandler implements EventHandler {
         if (!"PaymentStatusChanged".equals(env.eventType())) {
             throw new PoisonEventException("unknown event type: " + env.eventType());
         }
-        return idempotent.once(Topics.GROUP_PAYMENT_STATUS, env.eventId(), () -> cases.onPaymentStatus(env));
+        return idempotent.once(Topics.GROUP_PAYMENT_STATUS, env.eventId(), () -> payments.record(env).then(cases.onPaymentStatus(env)));
     }
 }
