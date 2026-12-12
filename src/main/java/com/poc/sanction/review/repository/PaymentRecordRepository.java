@@ -30,7 +30,7 @@ public class PaymentRecordRepository {
         return mongo.save(record);
     }
 
-    private static Query query(String category, String search) {
+    private static Query query(String category, String search, List<String> alsoPayments) {
         List<Criteria> parts = new ArrayList<>();
         if (category != null && !category.isBlank()) {
             parts.add(Criteria.where("category").is(category));
@@ -38,20 +38,21 @@ public class PaymentRecordRepository {
         if (search != null && !search.isBlank()) {
             String text = search.trim();
             String pattern = java.util.regex.Pattern.quote(text.length() > 100 ? text.substring(0, 100) : text);
-            parts.add(new Criteria().orOperator(Criteria.where("_id").regex(pattern, "i"), Criteria.where("txn_ref").regex(pattern, "i"),
+            parts.add(new Criteria().orOperator(Criteria.where("_id").in(alsoPayments), Criteria.where("_id").regex(pattern, "i"), Criteria.where("txn_ref").regex(pattern, "i"),
                     Criteria.where("parties.debtor").regex(pattern, "i"), Criteria.where("parties.creditor").regex(pattern, "i")));
         }
         return parts.isEmpty() ? new Query() : new Query(new Criteria().andOperator(parts));
     }
 
     /** Newest first; the L3 waiting list is oldest first, so the longest waiting payment is on top. */
-    public Flux<PaymentRecord> list(String category, String search, boolean oldestFirst, int page, int size) {
+    public Flux<PaymentRecord> list(String category, String search, List<String> alsoPayments, boolean oldestFirst, int page,
+                                    int size) {
         Sort sort = Sort.by(oldestFirst ? Sort.Direction.ASC : Sort.Direction.DESC, "updated_at", "_id");
-        return mongo.find(query(category, search).with(sort).skip((long) page * size).limit(size), PaymentRecord.class);
+        return mongo.find(query(category, search, alsoPayments).with(sort).skip((long) page * size).limit(size), PaymentRecord.class);
     }
 
-    public Mono<Long> count(String category, String search) {
-        return mongo.count(query(category, search), PaymentRecord.class);
+    public Mono<Long> count(String category, String search, List<String> alsoPayments) {
+        return mongo.count(query(category, search, alsoPayments), PaymentRecord.class);
     }
 
     /** [{_id: category, n}] over all payments. */

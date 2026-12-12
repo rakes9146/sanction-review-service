@@ -59,11 +59,14 @@ public class PaymentService {
         int safeSize = Math.min(Math.max(size, 1), 100);
         int safePage = Math.max(page, 0);
         boolean oldestFirst = PaymentCategory.PENDING_L3.name().equals(category);
-        Mono<List<PaymentRow>> rows = payments.list(category, search, oldestFirst, safePage, safeSize).collectList()
-                .flatMap(found -> cases.latestByPayment(found.stream().map(PaymentRecord::paymentId).toList())
-                        .map(byPayment -> found.stream().map(p -> PaymentRow.of(p, byPayment.get(p.paymentId()))).toList()));
-        return Mono.zip(rows, payments.count(category, search), counts())
-                .map(t -> new PaymentPage(t.getT1(), safePage, safeSize, t.getT2(), t.getT3()));
+        // a search text may also be an OFAC / UN number: those payments are found through the hits of their cases
+        return cases.paymentIdsByListReference(search).flatMap(listed -> {
+            Mono<List<PaymentRow>> rows = payments.list(category, search, listed, oldestFirst, safePage, safeSize).collectList()
+                    .flatMap(found -> cases.latestByPayment(found.stream().map(PaymentRecord::paymentId).toList())
+                            .map(byPayment -> found.stream().map(p -> PaymentRow.of(p, byPayment.get(p.paymentId()))).toList()));
+            return Mono.zip(rows, payments.count(category, search, listed), counts())
+                    .map(t -> new PaymentPage(t.getT1(), safePage, safeSize, t.getT2(), t.getT3()));
+        });
     }
 
     private Mono<Map<String, Long>> counts() {
