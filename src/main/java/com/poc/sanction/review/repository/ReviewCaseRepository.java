@@ -1,10 +1,13 @@
 package com.poc.sanction.review.repository;
 
 import com.poc.sanction.review.domain.CaseStatus;
+import com.poc.sanction.review.domain.ListReference;
 import com.poc.sanction.review.domain.ReviewCase;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
@@ -24,6 +27,15 @@ import reactor.core.publisher.Mono;
 public class ReviewCaseRepository {
 
     private static final FindAndModifyOptions RETURN_NEW = FindAndModifyOptions.options().returnNew(true);
+    private static final String SOURCE_GROUP = "source";
+    private static final String NUMBER_GROUP = "number";
+    /** An optional list name, then a number that holds at least one digit. */
+    private static final Pattern LIST_SEARCH = Pattern.compile(
+            "(?:(?<source>OFAC|UN)[ _:-]+)?(?<number>(?=\\S*\\d)[A-Za-z0-9.\\-]{1,40})", Pattern.CASE_INSENSITIVE);
+    private static final String IGNORE_CASE = "i";
+    private static final String HITS = "hits";
+    private static final String PAYMENT_ID = "payment_id";
+    private static final int MAX_REFERENCE_MATCHES = 500;
 
     private final ReactiveMongoTemplate mongo;
     private final Clock clock;
@@ -53,7 +65,7 @@ public class ReviewCaseRepository {
     /** Free-text search: a case-insensitive "contains" on payment id, transaction reference, case id and the two party names. */
     private static Criteria search(String q) {
         String text = q.trim();
-        String pattern = java.util.regex.Pattern.quote(text.length() > 100 ? text.substring(0, 100) : text);
+        String pattern = Pattern.quote(text.length() > 100 ? text.substring(0, 100) : text);
         return new Criteria().orOperator(Criteria.where("payment_id").regex(pattern, "i"), Criteria.where("txn_ref").regex(pattern, "i"),
                 Criteria.where("_id").regex(pattern, "i"), Criteria.where("parties.debtor").regex(pattern, "i"),
                 Criteria.where("parties.creditor").regex(pattern, "i"));
@@ -92,6 +104,27 @@ public class ReviewCaseRepository {
     public Mono<Map<String, ReviewCase>> latestByPayment(List<String> paymentIds) {
         Query q = Query.query(Criteria.where("payment_id").in(paymentIds)).with(Sort.by("created_at", "_id"));
         return mongo.find(q, ReviewCase.class).collect(java.util.HashMap::new, (map, c) -> map.put(c.paymentId(), c));
+    }
+
+    /**
+     * Payments with a hit on this listed party. Accepts "OFAC 2674", "OFAC_2674" or the number alone ("2674", "QDi.001"),
+     * ignoring case. Only whole numbers match, so "267" does not find 2674.
+     */
+    public Mono<List<String>> paymentIdsByListReference(String search) {
+        Matcher m = LIST_SEARCH.matcher(search == null ? "" : search.trim());
+        if (!m.matches()) {
+            return Mono.just(List.of());
+        }
+        Criteria hit = Criteria.where(ListReference.NUMBER).regex(exactly(m.group(NUMBER_GROUP)), IGNORE_CASE);
+        if (m.group(SOURCE_GROUP) != null) {
+            hit = hit.and(ListReference.SOURCE).regex(exactly(m.group(SOURCE_GROUP)), IGNORE_CASE);
+        }
+        Query q = Query.query(Criteria.where(HITS).elemMatch(hit));
+        return mongo.findDistinct(q, PAYMENT_ID, ReviewCase.class, String.class).take(MAX_REFERENCE_MATCHES).collectList();
+    }
+
+    private static String exactly(String text) {
+        return "^" + Pattern.quote(text) + "$";
     }
 
     // ---------------------------------------------------------------- guarded changes
